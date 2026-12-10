@@ -7,10 +7,10 @@
 1. 将根目录的 `docker-compose.override.yaml.example` 复制为
    `docker-compose.override.yaml`，按实际路径设置宿主机 Cookie 目录。
 2. 在本地 `.env` 中分别配置管理员数字 Telegram ID：
-   `ADMIN_IDS` 授予 `/admin` 平台配置管理权限，`USAGE_ADMIN_IDS` 授予
+   `ADMIN_IDS` 授予 `/admin` 平台配置管理与 `/botcfg` 运行时全局配置权限，`USAGE_ADMIN_IDS` 授予
    `/stats` 和 `/user` 使用统计权限；多个 ID 用英文逗号分隔。
    时间可用 `USAGE_TIMEZONE=Asia/Shanghai`。
-3. 平台配置目录 `./data/config` 可写，支持 `/admin` 原子保存 YAML。
+3. 平台配置目录 `./data/config` 可写，支持 `/admin`（`platform_config.yaml`）和 `/botcfg`（`bot_settings.yaml`）原子保存 YAML。
    Cookie 目录仍为只读。必须挂载配置**目录**，而不是单个配置文件。
 4. `.env`、实际覆盖配置、平台配置、Cookie 和会话文件均不提交到 Git。
    修改管理员环境变量后需重建容器，仅重启进程不会更新容器环境变量。

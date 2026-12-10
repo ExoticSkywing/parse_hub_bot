@@ -6,19 +6,18 @@
 | 平台 | 当前策略 | 实现与详细说明 |
 | --- | --- | --- |
 | Instagram | 配置了 Cookie 时优先使用；未配置时保持匿名流程 | `extensions/instagram_cookie.py`；[详细说明](instagram-cookie.md) |
-| TikTok | 视频优先网页，失败回退 App；图文仍使用原 App 路径 | `extensions/tiktok_web.py`；[详细说明](tiktok-web.md) |
+| TikTok | 补齐 `PlayAddrStruct` 兜底与多镜像回退，并透传服务端会话下载 Cookie（如 `tt_chain_token`） | `extensions/tiktok_download.py`；[详细说明](tiktok-download.md) |
 | YouTube | 保持上游现有实现与配置，本轮没有修改 | 无额外扩展 |
 
 ## 接入点与更新检查
 
-两个扩展在 `services/parser.py` 创建 `ParseHub()` 后启用；服务另有 TikTok 专用外层重试预算和限流停止判断。
-扩展不修改 ParseHub 安装目录、全局解析器注册表或 Cookie 文件；依赖版本随上游同步升级。
+两个扩展在 `services/parser.py` 创建 `ParseHub()` 后启用；扩展不修改 ParseHub 安装目录、全局解析器注册表或 Cookie 文件；依赖版本随上游同步升级。
 
 同步上游后：
 
-1. 确认服务中的两个接入调用仍保留。
+1. 确认 `services/parser.py` 中的两个实例扩展启用调用仍保留。
 2. 在项目依赖环境中运行 `python -m pytest`；测试使用虚构 Cookie 和模拟响应，不访问平台。
-3. 重点检查首个 Instagram 请求携带 Cookie、TikTok 网页优先及 App 回退、图文和短链兼容。
+3. 重点检查首个 Instagram 请求携带 Cookie、TikTok 无 `bitrateInfo` 时的 `PlayAddrStruct` 回退与会话下载 Cookie 透传。
 4. 如果上游已修复相同问题，评估移除对应扩展，避免长期叠加重复逻辑。
 
 ## 观察口径
@@ -31,6 +30,10 @@
 
 ## 上游同步记录
 
+- 2026-12-10：`main` 快进至 Bot `v2.2.9`（`ac0a1d0`），合入 `production`；锁定的 ParseHub 升级为 `2.4.9`（含 Bilibili CDN 兼容、知乎独立回答、小红书/RedNote 路径修复与 Instagram 分享短链修复）。
+  同日新增 `extensions/tiktok_download.py`，解决部分 TikTok 视频无 `bitrateInfo` 时落入 `v16-webapp-prime` 缺少会话 Cookie 返回 `HTTP 403` 的问题，并退役过时的 `docs/tiktok-web.md`。
+- 2026-11-28：`main` 快进至 Bot `47e3568`，合入 `production`；升级 `kurigram` 至 `2.2.28`、`parsehub` 至 `2.4.4`。
+- 2026-11-19：`main` 快进至 Bot `464597a`，合入 `production`；升级 `kurigram` 至 `2.2.27`、`parsehub` 至 `2.4.3`，随上游移除 `Watchdog` 并保留本地 `setup_loop_exception_handler`（迁移测试至 `test/test_loop_exception.py`）。
 - 2026-10-11：`main` 快进至 Bot `df4e840`，合入 `production`；锁定的 ParseHub 升级为 `2.3.3`。
   保留 Cookie 文件来源、Instagram/TikTok 扩展、独立统计、会话恢复及品牌文案。
   仅完成代码合并，不部署、不推送；冲突及上线注意事项见 [同步记录](upstream-sync-2026-10-11.md)。
