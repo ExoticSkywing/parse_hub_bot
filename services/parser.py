@@ -10,6 +10,7 @@ from parsehub.types import (
 
 from core import pl_cfg
 from extensions.instagram_cookie import enable_instagram_cookie_priority
+from extensions.tiktok_download import enable_tiktok_download_resilience
 from log import logger
 
 from .cookie_health import cookie_health
@@ -36,6 +37,7 @@ class ParseService:
     def __init__(self) -> None:
         self.parser = ParseHub()
         enable_instagram_cookie_priority(self.parser)
+        enable_tiktok_download_resilience(self.parser)
 
     def get_platform(self, url: str) -> Platform:
         p = self.parser.get_platform(url)
