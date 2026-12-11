@@ -4,6 +4,7 @@ from easy_ai18n import PreLocaleSelector
 from pydantic import AnyUrl, TypeAdapter, ValidationError
 
 from core.platform_config import PROXY_SCHEMES
+from extensions.cookie_input import normalize_cookie_input
 
 
 class InputError(ValueError):
@@ -33,8 +34,8 @@ def parse_proxies(_t: PreLocaleSelector, raw: str) -> list[AnyUrl]:
 
 
 def parse_cookies(_t: PreLocaleSelector, raw: str) -> list[str]:
-    """一行一条 cookie, 去掉空行和重复行"""
-    cookies = list(dict.fromkeys(line.strip() for line in raw.lstrip("\ufeff").splitlines() if line.strip()))
-    if not cookies:
-        raise InputError(_t("没有收到 Cookie"))
-    return cookies
+    """支持 Netscape / JSON 自动合并为 1 条，以及一行一条请求头格式"""
+    try:
+        return normalize_cookie_input(raw)
+    except ValueError as e:
+        raise InputError(_t(str(e))) from e

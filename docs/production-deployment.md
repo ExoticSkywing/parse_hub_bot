@@ -33,7 +33,7 @@ docker compose up -d --no-deps --force-recreate --no-build bot
 
 部署后检查容器启动、数据库迁移、管理员菜单、配置目录可写和 Cookie 目录只读。
 更新外部 Cookie 文件后，可以通过 `/admin` 重载配置读取新内容。
-面板新增/替换 Cookie 使用请求头字符串格式，不接受 Netscape 多行文件；
+面板新增/替换 Cookie 支持直接粘贴或发送浏览器导出的 Netscape（`.txt`）/ JSON Cookie（自动过滤注释并合并为 1 条请求头字符串），也继续兼容一行一条请求头字符串格式；
 文件型 Cookie 继续用平台配置中的 `cookie_files` 管理。
 
 回滚时将保留的旧镜像标签重新标记为 `parse_hub_bot:local`，按需恢复本地配置，

@@ -309,7 +309,7 @@ async def _send_prompt(cli: Client, cq: CallbackQuery, _t: PreLocaleSelector, ac
         pending.prompt = "\n\n".join(
             [
                 format_label(title),
-                _t("一行一条 Cookie，可以一次粘贴多行，也可以发送 .txt 文件（同样一行一条）"),
+                _t("支持直接粘贴或发送浏览器导出的 Netscape(.txt) / JSON Cookie（自动合并为 1 条），也支持一行一条请求头格式"),
             ]
         )
     await _prompt(cli, _t, pending)
