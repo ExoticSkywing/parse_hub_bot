@@ -3,8 +3,9 @@
 Supports:
 1. Netscape cookies.txt (pasted text or uploaded .txt, tab or whitespace delimited, with or without header comments)
 2. JSON cookie exports (list of {name, value} objects, {"cookies": [...]}, or flat {name: value} object)
-3. Base64-encoded JSON/Netscape cookies (standalone or embedded in delimited account bundles like `...:W3si...==`)
-4. Standard single-line HTTP Cookie header strings (one account per line, optional leading "Cookie:")
+3. Base64-encoded JSON / Netscape / HTTP Cookie header strings (standalone or inside delimited account bundles)
+4. Delimited account bundles carrying a raw HTTP Cookie header segment (e.g. `user:pass:2fa:auth_token=...; ct0=...`)
+5. Standard single-line HTTP Cookie header strings (one account per line, optional leading "Cookie:")
 """
 
 import base64
@@ -20,6 +21,7 @@ _NETSCAPE_WS_RE = re.compile(
     re.IGNORECASE,
 )
 _COOKIE_HEADER_PREFIX_RE = re.compile(r"^cookie\s*:\s*", re.IGNORECASE)
+_COOKIE_NAME_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$")
 _BASE64_TOKEN_RE = re.compile(r"^[A-Za-z0-9+/=_-]{3,}$")
 _BUNDLE_SEP_RE = re.compile(r"(?:----|[\|\t])")
 
@@ -64,6 +66,34 @@ def _is_netscape_comment(line: str) -> bool:
 
 def _format_cookie_pairs(pairs: dict[str, str]) -> str:
     return "; ".join(f"{name}={value}" for name, value in pairs.items())
+
+
+def _try_parse_header_string(raw: str, *, min_pairs: int = 2) -> str | None:
+    """Validate and normalize an HTTP Cookie header string (`k1=v1; k2=v2`)."""
+    stripped = raw.strip()
+    if not stripped or "\n" in stripped or "\r" in stripped:
+        return None
+    if any(ord(ch) < 32 and ch != "\t" for ch in stripped):
+        return None
+
+    body = _COOKIE_HEADER_PREFIX_RE.sub("", stripped).strip()
+    parts = [part.strip() for part in body.split(";") if part.strip()]
+    if len(parts) < min_pairs:
+        return None
+
+    cookies: dict[str, str] = {}
+    for part in parts:
+        if "=" not in part:
+            return None
+        name, value = part.split("=", 1)
+        name = name.strip()
+        if not name or not _COOKIE_NAME_RE.fullmatch(name):
+            return None
+        cookies[name] = value.strip()
+
+    if len(cookies) < min_pairs:
+        return None
+    return _format_cookie_pairs(cookies)
 
 
 def _try_parse_netscape(raw: str) -> str | None:
@@ -160,7 +190,7 @@ def _try_parse_json(raw: str) -> str | None:
 
 
 def _try_decode_base64_cookie(token: str) -> str | None:
-    """Decode a Base64 (standard or URL-safe) JSON/Netscape cookie payload."""
+    """Decode a Base64 (standard or URL-safe) JSON, Netscape, or Cookie header payload."""
     candidate = token.strip()
     if not _BASE64_TOKEN_RE.fullmatch(candidate):
         return None
@@ -176,11 +206,14 @@ def _try_decode_base64_cookie(token: str) -> str | None:
     json_cookie = _try_parse_json(decoded)
     if json_cookie is not None:
         return json_cookie
-    return _try_parse_netscape(decoded)
+    netscape_cookie = _try_parse_netscape(decoded)
+    if netscape_cookie is not None:
+        return netscape_cookie
+    return _try_parse_header_string(decoded, min_pairs=2)
 
 
 def _try_parse_line_cookie(line: str) -> str | None:
-    """Parse one line as JSON, standalone Base64 cookie, or delimited account bundle."""
+    """Parse one line as JSON, standalone Base64 cookie, plain Cookie header, or delimited account bundle."""
     json_cookie = _try_parse_json(line)
     if json_cookie is not None:
         return json_cookie
@@ -189,14 +222,16 @@ def _try_parse_line_cookie(line: str) -> str | None:
     if b64_cookie is not None:
         return b64_cookie
 
+    # If the whole line is already a valid Cookie header (e.g. contains colons in JSON values), keep it intact.
+    if _try_parse_header_string(line, min_pairs=1) is not None:
+        return line
+
     empty_err: ValueError | None = None
 
-    # Check account bundles separated by ----, |, or tab (may carry Base64 or raw JSON segments).
+    # Pass 1: Look for Base64 or JSON cookie segments in ---- / | / tab bundles (right-to-left).
     if _BUNDLE_SEP_RE.search(line):
-        for seg in reversed(_BUNDLE_SEP_RE.split(line)):
-            seg = seg.strip()
-            if not seg:
-                continue
+        segs = [seg.strip() for seg in _BUNDLE_SEP_RE.split(line) if seg.strip()]
+        for seg in reversed(segs):
             try:
                 parsed = _try_decode_base64_cookie(seg) or _try_parse_json(seg)
             except ValueError as e:
@@ -204,13 +239,14 @@ def _try_parse_line_cookie(line: str) -> str | None:
                 continue
             if parsed is not None:
                 return parsed
+        for seg in reversed(segs):
+            if (header := _try_parse_header_string(seg, min_pairs=2)) is not None:
+                return header
 
-    # Check colon-delimited account bundles (e.g. token:uuid:auth_token:W3si...==).
+    # Pass 2: Look for Base64 cookie segments in colon-delimited bundles first (e.g. user:pass:2fa:partial:b64_full).
     if ":" in line:
-        for seg in reversed(line.split(":")):
-            seg = seg.strip()
-            if not seg:
-                continue
+        segs = [seg.strip() for seg in line.split(":") if seg.strip()]
+        for seg in reversed(segs):
             try:
                 parsed = _try_decode_base64_cookie(seg)
             except ValueError as e:
@@ -218,6 +254,9 @@ def _try_parse_line_cookie(line: str) -> str | None:
                 continue
             if parsed is not None:
                 return parsed
+        for seg in reversed(segs):
+            if (header := _try_parse_header_string(seg, min_pairs=2)) is not None:
+                return header
 
     if empty_err is not None:
         raise empty_err

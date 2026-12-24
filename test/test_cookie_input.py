@@ -201,3 +201,37 @@ def test_parse_empty_base64_json_bundle_raises_error() -> None:
     with pytest.raises(InputError, match="JSON Cookie"):
         parse_cookies(_T, f"user:pass:{empty_b64}")
 
+
+def test_parse_colon_bundle_with_partial_cookie_and_base64_header_cookie() -> None:
+    full_header = (
+        'guest_id_marketing=v1%3A100; __cuid=dup-old; dnt=1; twid=u%3D999; '
+        'auth_token=synthetic_auth_99; ct0=synthetic_ct0_99; __cuid=dup-new; '
+        'g_state={"i_l":1,"i_ll":1797601212281}; lang=en'
+    )
+    bundle = f"demo_user:Demo@123:JBSWY3DPEHPK3PXP:auth_token=synthetic_auth_99; lang=en;:{_b64(full_header)}"
+
+    result = parse_cookies(_T, bundle)
+
+    assert len(result) == 1
+    assert "demo_user" not in result[0]
+    assert "Demo@123" not in result[0]
+    assert "JBSWY3DPEHPK3PXP" not in result[0]
+    parsed = SecretCookie(result[0]).get_value()
+    assert parsed == {
+        "guest_id_marketing": "v1%3A100",
+        "__cuid": "dup-new",
+        "dnt": "1",
+        "twid": "u%3D999",
+        "auth_token": "synthetic_auth_99",
+        "ct0": "synthetic_ct0_99",
+        "g_state": '{"i_l":1,"i_ll":1797601212281}',
+        "lang": "en",
+    }
+
+
+def test_parse_bundle_with_raw_header_cookie_segment() -> None:
+    bundle = "demo_user:Demo@123:JBSWY3DPEHPK3PXP:auth_token=tok_raw; ct0=ct0_raw; lang=en;"
+
+    assert parse_cookies(_T, bundle) == ["auth_token=tok_raw; ct0=ct0_raw; lang=en"]
+
+
