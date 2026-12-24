@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 from typing import Any, cast
@@ -125,3 +126,78 @@ def test_parse_standard_header_lines_and_strip_cookie_prefix() -> None:
 def test_parse_empty_input_raises_error() -> None:
     with pytest.raises(InputError, match="没有收到 Cookie"):
         parse_cookies(_T, "   \n\t  ")
+
+
+def _b64(text: str, *, urlsafe: bool = False, strip_padding: bool = False) -> str:
+    raw = text.encode("utf-8")
+    encoded = (base64.urlsafe_b64encode(raw) if urlsafe else base64.b64encode(raw)).decode("ascii")
+    return encoded.rstrip("=") if strip_padding else encoded
+
+
+def test_parse_colon_account_bundle_with_base64_json_cookies() -> None:
+    cookie_json = json.dumps(
+        [
+            {"name": "guest_id", "value": "v1%3A10001", "domain": ".twitter.com", "path": "/"},
+            {"name": "g_state", "value": '{"i_l":0,"i_ll":1797939356070}', "domain": ".twitter.com", "path": "/"},
+            {"name": "twid", "value": "u%3D123456789", "domain": ".twitter.com", "path": "/"},
+            {"name": "auth_token", "value": "synthetic_auth_40hex", "domain": ".twitter.com", "path": "/"},
+            {"name": "ct0", "value": "synthetic_ct0_token", "domain": ".twitter.com", "path": "/"},
+        ]
+    )
+    bundle = f"M.C511_BL2.0.U.MsaArtifacts.-synthetic*Token!ABC:11111111-2222-3333-4444-555555555555:synthetic_auth_40hex:{_b64(cookie_json)}"
+
+    result = parse_cookies(_T, bundle)
+
+    assert len(result) == 1
+    assert "MsaArtifacts" not in result[0]
+    assert "11111111-2222" not in result[0]
+    parsed = SecretCookie(result[0]).get_value()
+    assert parsed == {
+        "guest_id": "v1%3A10001",
+        "g_state": '{"i_l":0,"i_ll":1797939356070}',
+        "twid": "u%3D123456789",
+        "auth_token": "synthetic_auth_40hex",
+        "ct0": "synthetic_ct0_token",
+    }
+
+
+def test_parse_standalone_and_batch_base64_bundles() -> None:
+    acc1_b64 = _b64(json.dumps([{"name": "auth_token", "value": "a1"}, {"name": "ct0", "value": "c1"}]))
+    acc2_b64 = _b64(
+        json.dumps({"auth_token": "a2", "ct0": "c2"}),
+        urlsafe=True,
+        strip_padding=True,
+    )
+    acc3_netscape_b64 = _b64("# Netscape HTTP Cookie File\n.x.com\tTRUE\t/\tTRUE\t1819343536\tauth_token\ta3\n.x.com\tTRUE\t/\tTRUE\t1819343536\tct0\tc3\n")
+    acc4_raw_json = json.dumps([{"name": "auth_token", "value": "a4"}, {"name": "ct0", "value": "c4"}])
+
+    raw = "\n".join(
+        [
+            f"user1:pass1:2fa1:{acc1_b64}",
+            f"user2----pass2----{acc2_b64}",
+            acc3_netscape_b64,
+            f"user4----pass4----{acc4_raw_json}",
+        ]
+    )
+
+    result = parse_cookies(_T, raw)
+
+    assert result == [
+        "auth_token=a1; ct0=c1",
+        "auth_token=a2; ct0=c2",
+        "auth_token=a3; ct0=c3",
+        "auth_token=a4; ct0=c4",
+    ]
+
+
+def test_parse_header_with_colons_is_not_corrupted() -> None:
+    raw = 'g_state={"i_l":0,"i_ll":123}; auth_token=tok1; ct0=ct01'
+
+    assert parse_cookies(_T, raw) == [raw]
+
+
+def test_parse_empty_base64_json_bundle_raises_error() -> None:
+    empty_b64 = _b64("[]")
+    with pytest.raises(InputError, match="JSON Cookie"):
+        parse_cookies(_T, f"user:pass:{empty_b64}")
+

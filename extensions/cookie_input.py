@@ -3,9 +3,12 @@
 Supports:
 1. Netscape cookies.txt (pasted text or uploaded .txt, tab or whitespace delimited, with or without header comments)
 2. JSON cookie exports (list of {name, value} objects, {"cookies": [...]}, or flat {name: value} object)
-3. Standard single-line HTTP Cookie header strings (one account per line, optional leading "Cookie:")
+3. Base64-encoded JSON/Netscape cookies (standalone or embedded in delimited account bundles like `...:W3si...==`)
+4. Standard single-line HTTP Cookie header strings (one account per line, optional leading "Cookie:")
 """
 
+import base64
+import binascii
 import json
 import re
 from typing import Any
@@ -17,6 +20,8 @@ _NETSCAPE_WS_RE = re.compile(
     re.IGNORECASE,
 )
 _COOKIE_HEADER_PREFIX_RE = re.compile(r"^cookie\s*:\s*", re.IGNORECASE)
+_BASE64_TOKEN_RE = re.compile(r"^[A-Za-z0-9+/=_-]{3,}$")
+_BUNDLE_SEP_RE = re.compile(r"(?:----|[\|\t])")
 
 
 def _parse_netscape_line(line: str) -> tuple[str, str] | None:
@@ -154,6 +159,71 @@ def _try_parse_json(raw: str) -> str | None:
     return None
 
 
+def _try_decode_base64_cookie(token: str) -> str | None:
+    """Decode a Base64 (standard or URL-safe) JSON/Netscape cookie payload."""
+    candidate = token.strip()
+    if not _BASE64_TOKEN_RE.fullmatch(candidate):
+        return None
+
+    normalized = candidate.replace("-", "+").replace("_", "/")
+    padded = normalized + "=" * (-len(normalized) % 4)
+    try:
+        decoded_bytes = base64.b64decode(padded, validate=True)
+        decoded = decoded_bytes.decode("utf-8").lstrip("\ufeff")
+    except (binascii.Error, ValueError, UnicodeDecodeError):
+        return None
+
+    json_cookie = _try_parse_json(decoded)
+    if json_cookie is not None:
+        return json_cookie
+    return _try_parse_netscape(decoded)
+
+
+def _try_parse_line_cookie(line: str) -> str | None:
+    """Parse one line as JSON, standalone Base64 cookie, or delimited account bundle."""
+    json_cookie = _try_parse_json(line)
+    if json_cookie is not None:
+        return json_cookie
+
+    b64_cookie = _try_decode_base64_cookie(line)
+    if b64_cookie is not None:
+        return b64_cookie
+
+    empty_err: ValueError | None = None
+
+    # Check account bundles separated by ----, |, or tab (may carry Base64 or raw JSON segments).
+    if _BUNDLE_SEP_RE.search(line):
+        for seg in reversed(_BUNDLE_SEP_RE.split(line)):
+            seg = seg.strip()
+            if not seg:
+                continue
+            try:
+                parsed = _try_decode_base64_cookie(seg) or _try_parse_json(seg)
+            except ValueError as e:
+                empty_err = e
+                continue
+            if parsed is not None:
+                return parsed
+
+    # Check colon-delimited account bundles (e.g. token:uuid:auth_token:W3si...==).
+    if ":" in line:
+        for seg in reversed(line.split(":")):
+            seg = seg.strip()
+            if not seg:
+                continue
+            try:
+                parsed = _try_decode_base64_cookie(seg)
+            except ValueError as e:
+                empty_err = e
+                continue
+            if parsed is not None:
+                return parsed
+
+    if empty_err is not None:
+        raise empty_err
+    return None
+
+
 def normalize_cookie_input(raw: str) -> list[str]:
     """Normalize pasted or uploaded cookie input into a deduplicated list of Cookie header strings."""
     cleaned = raw.lstrip("\ufeff")
@@ -171,8 +241,10 @@ def normalize_cookie_input(raw: str) -> list[str]:
     cookies: list[str] = []
     for line in cleaned.splitlines():
         item = _COOKIE_HEADER_PREFIX_RE.sub("", line.strip()).strip()
-        if item:
-            cookies.append(item)
+        if not item:
+            continue
+        parsed = _try_parse_line_cookie(item)
+        cookies.append(parsed if parsed is not None else item)
     deduped = list(dict.fromkeys(cookies))
     if not deduped:
         raise ValueError("没有收到 Cookie")
